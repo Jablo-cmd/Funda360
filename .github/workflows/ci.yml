@@ -48,8 +48,9 @@ jobs:
         run: npm run test
 
       - name: Production build
-        # This build is a quality gate only. The deploy job below performs the
-        # real production build with the hosted Supabase configuration.
+        # This build is a quality gate only. Vercel performs the real
+        # production build (with the hosted Supabase configuration) on every
+        # push to main; see vercel.json.
         run: npm run build
 
   edge-functions:
@@ -204,77 +205,3 @@ jobs:
           npx supabase functions deploy notifications-dispatch --project-ref "$SUPABASE_PROJECT_REF" --use-api --no-verify-jwt
           npx supabase functions deploy government-api --project-ref "$SUPABASE_PROJECT_REF" --use-api --no-verify-jwt
           npx supabase functions deploy funda-ai --project-ref "$SUPABASE_PROJECT_REF" --use-api
-
-  deploy:
-    if: github.event_name == 'push'
-    name: Deploy to GitHub Pages
-    needs: [quality, edge-functions, rls-tests, e2e, migrate, functions]
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      pages: write
-      id-token: write
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '20'
-          cache: npm
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Verify production Supabase configuration
-        env:
-          VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
-          VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
-        run: |
-          if [ -z "$VITE_SUPABASE_URL" ]; then
-            echo "::error::Missing GitHub Actions secret VITE_SUPABASE_URL in the github-pages environment."
-            exit 1
-          fi
-          if [ -z "$VITE_SUPABASE_ANON_KEY" ]; then
-            echo "::error::Missing GitHub Actions secret VITE_SUPABASE_ANON_KEY in the github-pages environment."
-            exit 1
-          fi
-          case "$VITE_SUPABASE_URL" in
-            https://*.supabase.co) ;;
-            *)
-              echo "::error::VITE_SUPABASE_URL must be the hosted Supabase Project URL (https://<project-ref>.supabase.co)."
-              exit 1
-              ;;
-          esac
-
-      - name: Build production site
-        env:
-          VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
-          VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
-          VITE_APP_NAME: Funda360
-          # Optional: where client errors are reported (src/lib/errorReporting.ts).
-          # Unset means errors reach only the browser console.
-          VITE_ERROR_REPORT_URL: ${{ vars.VITE_ERROR_REPORT_URL }}
-          VITE_APP_VERSION: ${{ github.sha }}
-        run: npm run build
-
-      - name: Verify Pages entrypoint
-        run: |
-          test -f dist/index.html
-          # Funda360 uses BrowserRouter. GitHub Pages needs an SPA fallback
-          # so direct visits/refreshes of application routes do not 404.
-          cp dist/index.html dist/404.html
-
-      - name: Configure GitHub Pages
-        uses: actions/configure-pages@v5
-
-      - name: Upload Pages artifact
-        uses: actions/upload-pages-artifact@v4
-        with:
-          path: ./dist
-
-      - name: Deploy Pages artifact
-        id: deployment
-        uses: actions/deploy-pages@v4
